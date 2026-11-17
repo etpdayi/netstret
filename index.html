@@ -278,7 +278,7 @@ function host(){
   code=rc();peer=new Peer("netsret-"+code);wd();
   peer.on("error",function(e){if(e.type==="unavailable-id")host();else msg("Bağlantı hatası: "+e.type)});
   peer.on("open",function(id){
-    me=id;isHost=true;S={players:[{id:me,name:name,score:0}],order:[],idx:0,phase:"lobby",word:"",raw:null,got:{},st:{},cfg:{rounds:1,gt:60,cat:"Karışık"}};
+    me=id;isHost=true;S={players:[{id:me,name:name,score:0}],order:[],idx:0,phase:"lobby",word:"",raw:null,got:{},st:{},cfg:{rounds:1,gt:60,cat:"Karışık",mode:"classic",cl:4}};
     peer.on("connection",function(c){
       c.on("data",function(d){hmsg(c.peer,d,c)});
       c.on("close",function(){drop(c.peer)});
@@ -300,14 +300,14 @@ function join(){
     hostConn.on("close",function(){msg("Kurucunun bağlantısı koptu. Sayfayı yenileyip yeni oda açın.")});
   });
 }
-function pub(){return{players:S.players,round:S.idx+1,total:S.order.length,narr:S.order[S.idx],st:S.st,ph:S.phase,cfg:S.cfg}}
+function pub(){return{players:S.players,round:S.idx+1,total:S.order.length,narr:S.order[S.idx],st:S.st,ph:S.phase,cfg:S.cfg,note:S.note}}
 function bc(m){m.p=pub();for(var k in conns)try{conns[k].send(m)}catch(e){}cmsg(m)}
 function tohost(m){if(isHost)hmsg(me,m);else hostConn.send(m)}
 function drop(id){
   delete conns[id];
   var i=S.players.findIndex(function(p){return p.id===id});if(i<0)return;
   S.players.splice(i,1);
-  if(S.phase==="lobby"){bc({t:"lobby"});return}
+  if(S.phase==="lobby"){bc({t:"lobby"});return}if(S.phase==="creveal")return;if(S.phase==="cround"){clearTimeout(S.tm);S.phase="end";S.note="Bir oyuncu ayrıldığı için zincir modu sona erdi.";bc({t:"end"});return}
   if(S.players.length<2){S.phase="end";bc({t:"end"});return}
   var wasNarr=S.order[S.idx]===id,before=0;
   S.order=S.order.filter(function(x,k){if(x===id){if(k<S.idx)before++;return false}return true});
@@ -352,14 +352,14 @@ function ini(n){return esc((String(n).trim()[0]||"?").toLocaleUpperCase("tr"))}
 function nameOf(P,id){var x=P.players.find(function(p){return p.id===id});return x?x.name:"?"}
 function stText(P,p){
   var ph=P.ph,s=(P.st||{})[p.id],nr=p.id===P.narr;
-  if(ph==="lobby")return p.id===P.players[0].id?"Kurucu":"Hazır";
+  if(ph==="lobby")return p.id===P.players[0].id?"Kurucu":"Hazır";if(ph==="cround")return s==="sent"?"Gönderdi ✓":"Görevini yapıyor";if(ph==="creveal")return "Zincirleri izliyor";
   if(ph==="reveal")return "Gösterimi izliyor";
   if(ph==="end")return "Oyun bitti";
   if(ph==="narr")return nr?({rec:"Kelimeyi kaydediyor",pre:"Kaydı kontrol ediyor"}[s]||"Kelimesini hazırlıyor"):"Anlatıcıyı bekliyor";
   return nr?"Tahminleri bekliyor":({rec:"Taklidini kaydediyor",pre:"Tahmin yazıyor",sent:"Gönderdi ✓"}[s]||"Ters sesi dinliyor");
 }
 function panelInner(P){
-  var live=P.ph==="narr"||P.ph==="guess"||P.ph==="reveal";
+  var live=P.ph==="narr"||P.ph==="guess"||P.ph==="reveal"||P.ph==="cround"||P.ph==="creveal";
   var ps=P.players.map(function(p,i){return{p:p,i:i}}).sort(function(a,b){return b.p.score-a.p.score||a.i-b.i});
   var top=ps.length&&ps[0].p.score>0?ps[0].p.score:-1;
   return '<p class="eb">CANLI DURUM</p><div class="ph"><h2>Oyuncular <small>('+P.players.length+')</small></h2>'+(live?'<span class="kt">Kalan tur: '+(P.total-P.round)+'</span>':'')+'</div>'+
@@ -443,7 +443,7 @@ function cmsg(m){
   var tc=(P.cfg&&P.cfg.gt)?'<p style="margin:0 0 10px"><span class="chip">⏱ Kalan süre: <b id="tmr"></b></span></p>':"";
   if(m.t==="lobby"){
     ui(shell(P,'<div class="card"><p class="eb">ODA KODU</p><div class="code">'+esc(code)+'</div><p class="sub">Arkadaşların “Koda Katıl” sekmesinden bu kodla odaya girer.</p></div>'+cfgCard(P)+
-      (isHost?'<button data-a="start">Oyunu Başlat</button><span class="sub"> En az 2 oyuncu gerekli.</span>':'<p class="sub">Kurucunun oyunu başlatması bekleniyor…</p>')));
+      (isHost?'<button data-a="start">Oyunu Başlat</button><span class="sub"> En az '+((P.cfg&&P.cfg.mode==="chain")?(P.cfg.cl||4):(P.cfg&&P.cfg.mode==="tele")?3:2)+' oyuncu gerekli.</span>':'<p class="sub">Kurucunun oyunu başlatması bekleniyor…</p>')));
   }else if(m.t==="narr"){
     if(P.narr===me){
       ui(shell(P,hd+'<div class="card"><h2>Sen anlatıcısın</h2><label for="w">Gizli kelime</label><input id="w" placeholder="Gizli kelime veya cümle" autocomplete="off"><button class="g" data-a="sug">🎲 Kelime öner</button><span class="sub" style="margin-left:4px">Havuz: '+esc((P.cfg&&P.cfg.cat)||"Karışık")+'</span><div id="rb"></div></div>'));
@@ -465,7 +465,7 @@ function cmsg(m){
     room(m);
   }else if(m.t==="end"){
     var mx=Math.max.apply(null,P.players.map(function(p){return p.score})),w=P.players.filter(function(p){return p.score===mx}).map(function(p){return esc(p.name)}).join(" ve ");
-    ui(shell(P,'<div class="card"><p class="eb">OYUN BİTTİ</p><div class="winner">🏆 '+w+'</div><p>'+mx+' puanla kazandı. Tüm puanlar sağdaki listede.</p>'+(isHost?'<button data-a="back">Odaya Dön</button>':'<p class="sub">Kurucunun yeni oyun başlatması bekleniyor…</p>')+'</div>'));
+    ui(shell(P,'<div class="card"><p class="eb">OYUN BİTTİ</p><div class="winner">🏆 '+w+'</div><p>'+mx+' puanla kazandı. Tüm puanlar sağdaki listede.</p>'+(P.note?'<p class="sub">'+esc(P.note)+'</p>':'')+(isHost?'<button data-a="back">Odaya Dön</button>':'<p class="sub">Kurucunun yeni oyun başlatması bekleniyor…</p>')+'</div>'));
   }
 }
 var POOL={
@@ -539,6 +539,328 @@ var A={
   },
   back:function(){S.players.forEach(function(p){p.score=0});S.order=[];S.idx=0;S.st={};S.phase="lobby";bc({t:"lobby"})}
 };
+
+/* ---------- ZİNCİR MODU ---------- */
+var COL=["#17141f","#ff5c93","#4d7cff","#2ed39b","#ffd23f"],CT={rec:40,mimic:40,draw:60,guess:30,tele:60},CS={sent:false,strokes:[],col:0,tool:"pen"},ctm=null;
+var STN={rec:"Kayıt",mimic:"Taklit",draw:"Çizim",guess:"Tahmin"};
+function cstg(t){if(S.cfg&&S.cfg.mode==="tele")return t===0?"rec":"tele";if(t===0)return"rec";var r=t%4;return r===1?"mimic":r===2?"draw":r===3?"guess":"rec"}
+function cidx(i,t,N){return((i-t)%N+N)%N}
+function cstart(){
+  var L=S.cfg.cl||4;
+  if(S.players.length<L){msg("Zincir modu için en az "+L+" oyuncu gerekli.");return}
+  S.cord=S.players.map(function(p){return p.id});S.ch=S.cord.map(function(){return[]});
+  S.order=new Array(L).fill("");S.note="";ctasks(0);
+}
+function ctasks(t){
+  S.phase="cround";S.idx=t;S.st={};
+  var N=S.cord.length,s=cstg(t),tm=CT[s];
+  S.cord.forEach(function(id,i){
+    var c=cidx(i,t,N),inp=null;
+    if(t>0){var pv=S.ch[c][t-1];inp=(s==="mimic"||s==="draw"||s==="tele")?pv.buf:s==="guess"?pv.strokes:pv.text}
+    var m={t:"ctask",p:pub(),st:s,round:t,inp:inp,tmax:tm,rv:true};
+    if(id===me)cmsg(m);else if(conns[id])try{conns[id].send(m)}catch(e){}
+  });
+  clearTimeout(S.tm);S.tm=setTimeout(function(){if(S.phase==="cround"&&S.idx===t)cadv()},(tm+6)*1000);
+}
+function csub(from,d){
+  if(S.phase!=="cround"||S.st[from]==="sent"||(d.r!==undefined&&d.r!==S.idx))return;
+  var i=S.cord.indexOf(from);if(i<0)return;
+  var t=S.idx,s=cstg(t),it={by:from,k:s};
+  if(s==="rec"){it.text=String(d.word||"").slice(0,80);it.buf=d.buf||null}
+  else if(s==="tele"){it.k="mimic";it.text=String(d.text||"").slice(0,80);it.buf=d.buf||null;it.imi=d.imi||null}
+  else if(s==="mimic")it.buf=d.buf||null;
+  else if(s==="draw")it.strokes=(d.strokes||[]).slice(0,400);
+  else it.text=String(d.text||"").slice(0,80);
+  S.ch[cidx(i,t,S.cord.length)][t]=it;S.st[from]="sent";bc({t:"stat"});
+  if(S.players.every(function(p){return S.st[p.id]==="sent"}))cadv();
+}
+function cadv(){
+  if(S.phase!=="cround")return;clearTimeout(S.tm);
+  var t=S.idx,N=S.cord.length,s=cstg(t);
+  S.cord.forEach(function(id,i){var c=cidx(i,t,N);if(!S.ch[c][t])S.ch[c][t]={by:id,k:(s==="tele"?"mimic":s),text:"",buf:null,strokes:[],empty:true}});
+  if(t+1>=S.order.length)creveal();else ctasks(t+1);
+}
+function creveal(){
+  S.ok=S.ch.map(function(ch){var o=norm(ch[0].text),g=norm(ch[ch.length-1].text);return !!o&&o===g});
+  S.phase="creveal";S.st={};S.rv={k:0,i:-1};S.rvSc={};S.rvAuto=false;rvSend();
+}
+function rvNext(){
+  clearTimeout(S.rvt);var r=S.rv,N=S.ch.length,L=S.order.length;
+  if(!r||r.k>=N)return;
+  if(r.i<L)r.i++;else{r.k++;r.i=-1}
+  rvSend();
+}
+function rvSend(){
+  var r=S.rv,N=S.ch.length,L=S.order.length,m={t:"cshow",k:r.k,i:r.i,N:N,L:L,auto:!!S.rvAuto};
+  if(r.k>=N)m.fin=true;
+  else{
+    var ch=S.ch[r.k];m.owner=ch[0].by;
+    if(r.i>=0&&r.i<L){var it=ch[r.i];m.item={k:it.k,by:it.by,text:it.text,buf:it.buf,imi:it.imi,strokes:it.strokes}}
+    if(r.i===L){
+      var seen={};m.au=[];ch.forEach(function(x){if(!x.empty&&!seen[x.by]){seen[x.by]=1;m.au.push(x.by)}});
+      m.ok=S.ok[r.k];m.w0=ch[0].text;m.wl=ch[L-1].text;
+      rvAward(r.k);
+    }
+  }
+  bc(m);
+  if(S.rvAuto&&!m.fin){var d=r.i<0?2800:r.i>=L?5500:(ch0k(r)==="draw"?7000:ch0k(r)==="guess"?4500:6500);S.rvt=setTimeout(rvNext,d)}
+}
+function ch0k(r){var it=S.ch[r.k][r.i];return it?it.k:""}
+
+/* ---------- KULAKTAN KULAĞA (herkes 1 kelime, paralel zincirler) ---------- */
+function tstart(){
+  if(S.players.length<3){msg("Kulaktan kulağa için en az 3 oyuncu gerekli.");return}
+  S.cord=S.players.map(function(p){return p.id});S.ch=S.cord.map(function(){return[]});
+  S.order=new Array(S.cord.length).fill("");S.note="";ctasks(0);
+}
+STN.tele="Taklit";
+
+function teleStep1(m,hd,P){
+  CS.step=1;myRaw=myBuf=null;
+  ui(shell(P,hd+'<div class="card"><h2>1/2 · Ters sesi taklit et</h2><p class="sub" style="margin-top:0">Ters sesi dinle (en fazla 3 kez) ve duyduğunu taklit ederek kaydet.</p><button class="b" data-a="cp1">Ters sesi dinle (<span id="lc">3</span> hak)</button><div id="rb"></div></div>'));
+  recUI($("rb"),{title:"Duyduğunu taklit et",hint:"Ters sesi dinle, duyduğun gibi söyle",max:8,onReady:function(r,b){myRaw=r;myBuf=b},confirm:{label:"Devam →",fn:function(){if(!myRaw){msg("Önce taklidini kaydet.");return}CS.imiRaw=myRaw;CS.imiBuf=myBuf;teleStep2(m,hd,P)}}});
+}
+function teleStep2(m,hd,P){
+  CS.step=2;myRaw=myBuf=null;
+  ui(shell(P,hd+'<div class="card"><h2>2/2 · Anladığını yaz ve söyle</h2><p class="sub" style="margin-top:0">Taklidinin tersini dinle: orijinal kelimeye yaklaşır. Ne anladığını yaz, sonra o kelimeyi kaydet.</p><button class="b" data-a="ctr">Taklidimi tersten dinle</button><label for="u">Ne anladın?</label><input id="u" autocomplete="off" placeholder="Anladığın kelime"><div id="rb"></div></div>'));
+  recUI($("rb"),{title:"Anladığın kelimeyi söyle",hint:"Yazdığın kelimeyi net söyle",max:8,onReady:function(r,b){myRaw=r;myBuf=b},confirm:{label:"Onayla ve Gönder",fn:function(){if(!norm($("u").value)){msg("Ne anladığını yaz.");return}csend()}}});
+}
+function csend(){
+  if(CS.sent)return;
+  var st=V.st,m={t:"csub",r:V.round},w=$("w"),g=$("g");
+  if(st==="rec"){m.word=w?w.value.trim():"";m.buf=myRaw}
+  else if(st==="mimic")m.buf=myRaw;else if(st==="tele"){var u=$("u");m.text=u?u.value.trim():"";if(CS.step===2){m.buf=myRaw||CS.imiRaw||null;m.imi=CS.imiRaw||null}else{m.buf=myRaw||null;m.imi=myRaw||null}}
+  else if(st==="draw")m.strokes=CS.strokes;
+  else m.text=g?g.value.trim():"";
+  CS.sent=true;clearInterval(ctm);
+  sub('<div class="card"><h2>Gönderildi</h2><p>Diğer oyuncular bekleniyor…</p></div>');
+  tohost(m);
+}
+function cTimer(sec){
+  clearInterval(ctm);var end=Date.now()+sec*1000;
+  function tk(){var e=$("tmr"),l=Math.max(0,Math.ceil((end-Date.now())/1000));if(e)e.textContent=l+" sn";if(l<=0){clearInterval(ctm);if(!CS.sent&&V&&V.t==="ctask")csend()}}
+  tk();ctm=setInterval(tk,250);
+}
+function fillAt(g,x,y,col){
+  var W=480,H=320;if(x<0||y<0||x>=W||y>=H)return;
+  var im=g.getImageData(0,0,W,H),d=im.data,i0=(y*W+x)*4,t=[d[i0],d[i0+1],d[i0+2]],h=col.replace("#",""),f=[parseInt(h.substr(0,2),16),parseInt(h.substr(2,2),16),parseInt(h.substr(4,2),16)];
+  if(Math.abs(t[0]-f[0])+Math.abs(t[1]-f[1])+Math.abs(t[2]-f[2])<12)return;
+  var seen=new Uint8Array(W*H),st=[x,y];seen[y*W+x]=1;
+  function ok(k){var i=k*4;return Math.abs(d[i]-t[0])+Math.abs(d[i+1]-t[1])+Math.abs(d[i+2]-t[2])<90}
+  while(st.length){
+    var yy=st.pop(),xx=st.pop(),k=yy*W+xx,i=k*4;d[i]=f[0];d[i+1]=f[1];d[i+2]=f[2];d[i+3]=255;
+    if(xx>0&&!seen[k-1]&&ok(k-1)){seen[k-1]=1;st.push(xx-1,yy)}
+    if(xx<W-1&&!seen[k+1]&&ok(k+1)){seen[k+1]=1;st.push(xx+1,yy)}
+    if(yy>0&&!seen[k-W]&&ok(k-W)){seen[k-W]=1;st.push(xx,yy-1)}
+    if(yy<H-1&&!seen[k+W]&&ok(k+W)){seen[k+W]=1;st.push(xx,yy+1)}
+  }
+  g.putImageData(im,0,0);
+}
+function drawS(cv,ss){
+  if(!cv)return;var g=cv.getContext("2d");
+  g.fillStyle="#fff";g.fillRect(0,0,480,320);g.lineCap=g.lineJoin="round";
+  (ss||[]).forEach(function(s){
+    if(s.f){fillAt(g,s.p[0],s.p[1],COL[s.c]||COL[0]);return}
+    g.strokeStyle=s.c<0?"#fff":(COL[s.c]||COL[0]);g.lineWidth=s.w||4;g.beginPath();var p=s.p;g.moveTo(p[0],p[1]);if(p.length<4)g.lineTo(p[0]+.1,p[1]);for(var i=2;i<p.length;i+=2)g.lineTo(p[i],p[i+1]);g.stroke();
+  });
+}
+function sdraw(cv){
+  var dn=false,cur,g=cv.getContext("2d");drawS(cv,CS.strokes);
+  function pt(e){var r=cv.getBoundingClientRect();return[Math.round((e.clientX-r.left)*480/r.width),Math.round((e.clientY-r.top)*320/r.height)]}
+  function seg(a,b,c,d){g.strokeStyle=cur.c<0?"#fff":COL[cur.c];g.lineWidth=cur.w;g.lineCap="round";g.beginPath();g.moveTo(a,b);g.lineTo(c+.1,d);g.stroke()}
+  cv.onpointerdown=function(e){
+    var p=pt(e);
+    if(CS.tool==="bucket"){CS.strokes.push({f:1,c:CS.col,p:p});drawS(cv,CS.strokes);return}
+    dn=true;cv.setPointerCapture(e.pointerId);
+    cur={c:CS.tool==="eraser"?-1:CS.col,w:CS.tool==="eraser"?18:4,p:p};CS.strokes.push(cur);seg(p[0],p[1],p[0],p[1]);
+  };
+  cv.onpointermove=function(e){if(!dn)return;var p=pt(e),n=cur.p.length;seg(cur.p[n-2],cur.p[n-1],p[0],p[1]);cur.p.push(p[0],p[1])};
+  cv.onpointerup=cv.onpointercancel=function(){dn=false};
+}
+function ctb(){
+  var q=document.querySelectorAll('[data-a="ctool"]'),c=document.querySelectorAll('[data-a="ccol"]'),i;
+  for(i=0;i<q.length;i++)q[i].classList.toggle("on",q[i].dataset.t===CS.tool);
+  for(i=0;i<c.length;i++)c[i].style.boxShadow=(+c[i].dataset.c===CS.col&&CS.tool!=="eraser")?"0 0 0 3px #fff,0 0 0 5px #17141f":"none";
+}
+var CVS='<canvas id="cv" width="480" height="320" style="width:100%;border:3px solid var(--ink);border-radius:12px;background:#fff;touch-action:none;cursor:crosshair"></canvas>';
+function cx(m){
+  stopAll();SR=null;V=m;msg();myRaw=myBuf=null;clearInterval(tmi);clearInterval(ctm);sentG=false;CS={sent:false,strokes:[],col:0,tool:"pen"};V.ib=null;
+  var P=m.p;
+  if(m.t==="creveal"){
+    V.cv=0;ui(shell(P,'<div id="cr"></div>'+(isHost?'<button data-a="back">Odaya Dön</button>':'<p class="sub">Kurucunun yeni oyun başlatması bekleniyor…</p>')));crev(0);return;
+  }
+  var st=m.st,hd='<p class="sub" style="margin:0 0 10px">Tur '+P.round+'/'+P.total+' · <b>'+STN[st]+'</b></p><p style="margin:0 0 10px"><span class="chip">⏱ Kalan süre: <b id="tmr"></b></span></p>',h;
+  if((st==="mimic"||st==="draw"||st==="tele")&&m.inp)load(m.inp).then(function(b){V.ib=b});
+  if(st==="rec"){
+    var first=m.round===0,ro=!first&&m.inp;
+    h='<div class="card"><h2>'+(first?'Gizli kelimeni yaz ve söyle':'Bu kelimeyi sesli söyle')+'</h2>'+(!first&&!m.inp?'<p class="sub">Önceki tahmin boştu, kendi kelimeni yaz.</p>':'')+'<label for="w">Kelime</label><input id="w" autocomplete="off" value="'+esc(first?"":(m.inp||""))+'"'+(ro?' readonly':'')+'>'+(first?'<button class="g" data-a="sug">🎲 Kelime öner</button>':'')+'<div id="rb"></div></div>';
+    ui(shell(P,hd+h));
+    recUI($("rb"),{title:"Kelimeni söyle",hint:"Kaydet’e bas ve net söyle",max:8,onReady:function(r,b){myRaw=r;myBuf=b},confirm:{label:"Onayla ve Gönder",fn:function(){if(!norm($("w").value)){msg("Önce kelimeyi yaz.");return}csend()}}});
+  }else if(st==="tele"){
+    teleStep1(m,hd,P);
+  }else if(st==="mimic"){
+    ui(shell(P,hd+'<div class="card"><h2>Ters sesi taklit et</h2><p class="sub" style="margin-top:0">Ters sesi dinle, duyduğunu olduğu gibi söyle.</p><button class="b" data-a="cp1">Ters sesi dinle</button><div id="rb"></div></div>'));
+    recUI($("rb"),{title:"Duyduğunu taklit et",hint:"Ters sesi dinle, duyduğun gibi söyle",max:8,extras:[{label:"Tersten Dinle",rev:true}],onReady:function(r,b){myRaw=r;myBuf=b},confirm:{label:"Onayla ve Gönder",fn:csend}});
+  }else if(st==="draw"){
+    ui(shell(P,hd+'<div class="card"><h2>Duyduğunu çiz</h2><p class="sub" style="margin-top:0">Taklidin tersini dinle, kelimenin ne olduğunu tahmin et ve çizerek anlat.</p><button class="b" data-a="cp1">Taklidi tersten dinle</button>'+CVS+'<div class="chips" style="margin-top:8px"><button class="ch on" data-a="ctool" data-t="pen">✏️ Kalem</button><button class="ch" data-a="ctool" data-t="bucket">🪣 Boya kovası</button><button class="ch" data-a="ctool" data-t="eraser">🧽 Silgi</button></div><div class="chips" style="margin-top:8px">'+COL.map(function(c,i){return '<button class="ch" data-a="ccol" data-c="'+i+'" style="background:'+c+';width:34px;height:34px" aria-label="Renk '+(i+1)+'"></button>'}).join("")+'<button class="ch" data-a="cundo">↩ Geri al</button><button class="ch" data-a="cclr">Temizle</button></div><button class="gr" data-a="cdraw">Çizimi Gönder</button></div>'));
+    sdraw($("cv"));ctb();
+  }else{
+    ui(shell(P,hd+'<div class="card"><h2>Çizime bak, kelimeyi bul</h2>'+CVS.replace('touch-action:none;','').replace('cursor:crosshair','cursor:default')+'<label for="g">Tahminin</label><input id="g" placeholder="Kelimeyi yaz" autocomplete="off"><button data-a="cguess">Tahmini Gönder</button></div>'));
+    drawS($("cv"),m.inp);
+  }
+  cTimer(m.tmax);
+}
+function crev(k){
+  var m=V,P=m.p,ch=m.ch[k],T=m.ch.length;
+  var h='<div class="card"><p class="eb">ZİNCİR '+(k+1)+'/'+T+'</p><h2>'+esc(nameOf(P,ch[0].by))+' ile başlayan zincir</h2><span class="pill '+(m.ok[k]?'a':'r')+'">'+(m.ok[k]?'✓ ZİNCİR TUTTU: zincirdeki herkese +1':'✗ ZİNCİR KOPTU')+'</span></div>';
+  ch.forEach(function(it,i){
+    var w=esc(nameOf(P,it.by)),b='';
+    if(it.k==="rec")b='<div class="rt">'+(i===0?'Kelime':'Sesli söylenen')+': <span class="winner">'+esc(it.text||"(boş)")+'</span></div>'+(it.buf?'<button class="b" data-a="cpl" data-i="'+i+'" data-r="0">Düz dinle</button><button class="b" data-a="cpl" data-i="'+i+'" data-r="1">Tersten dinle</button>':'');
+    else if(it.k==="mimic")b='<div class="rt">Taklit</div>'+(it.buf?'<button class="b" data-a="cpl" data-i="'+i+'" data-r="0">Taklidi dinle</button><button class="b" data-a="cpl" data-i="'+i+'" data-r="1">Tersten dinle</button>':'<div class="rs">(boş)</div>');
+    else if(it.k==="draw")b='<div class="rt">Çizim</div><canvas id="cv'+i+'" width="480" height="320" style="width:100%;max-width:480px;border:3px solid var(--ink);border-radius:12px;background:#fff"></canvas>';
+    else b='<div class="rt">Tahmin: “'+esc(it.text||"(boş)")+'”</div>';
+    h+='<div class="rp"><div class="rh"><span class="pill y">'+(i+1)+'. '+STN[it.k].toUpperCase()+'</span><b>'+w+'</b></div>'+b+'</div>';
+  });
+  h+='<div><button class="g" data-a="cnav" data-d="-1">← Önceki</button><button class="g" data-a="cnav" data-d="1">Sonraki →</button></div>';
+  $("cr").innerHTML=h;
+  ch.forEach(function(it,i){if(it.k==="draw")drawS($("cv"+i),it.strokes)});
+}
+var _hm=hmsg;hmsg=function(f,d,c){if(d.t==="csub")csub(f,d);else if(d.t==="react"){if(S.phase==="creveal"&&["😂","🤯","💀","👏"].indexOf(d.e)>=0)bc({t:"creact",e:d.e})}else _hm(f,d,c)};
+var _cm=cmsg;cmsg=function(m){if(m.t==="ctask")cx(m);else if(m.t==="cshow")rv(m);else if(m.t==="creact")srFloat(m.e);else _cm(m)};
+var _cc=cfgCard;
+cfgCard=function(P){
+  var c=P.cfg||{},ch=c.mode==="chain",cl=c.cl||4;
+  var tm=c.tm==="B"?"B":"A",md=c.mode||"classic",MD=[["classic","Klasik"],["chain","Zincir"],["tele","Kulaktan kulağa"]],DS={classic:"Ters sesi taklit et, kelimeyi bul.",chain:"Ses → taklit → çizim → tahmin zinciri.",tele:"Herkes 1 kelime verir; sıradaki ters sesi taklit eder, tersini dinleyip anladığını yazar."};
+  var ms=isHost?MD.map(function(x){return '<button class="'+(md===x[0]?'b':'g')+'" data-a="mode" data-m="'+x[0]+'" aria-pressed="'+(md===x[0])+'">'+x[1]+'</button>'}).join("")+'<p class="sub" style="margin:6px 0 0">'+DS[md]+'</p>':'<p style="margin:0 0 8px"><b>'+MD.filter(function(x){return x[0]===md})[0][1]+'</b></p>';
+  var head='<div class="card"><h2>Oyun modu</h2>'+ms+'</div>';
+  if(md==="tele"){var cat0=c.cat||"Karışık";return head+'<div class="card"><h2>Kulaktan kulağa ayarları</h2><label>Kelime havuzu</label>'+(isHost?'<div class="chips">'+CATS.map(function(k){return '<button class="ch'+(k===cat0?' on':'')+'" data-a="cat" data-c="'+esc(k)+'">'+esc(k)+'</button>'}).join("")+'</div>':'<p style="margin:0 0 8px"><b>'+esc(cat0)+'</b></p>')+'<p class="sub" style="margin:10px 0 0">Herkes 1 kelime söyler. Zincirler her turda bir kişi kaydırılır. Sıran gelince önceki oyuncunun kaydını <b>tersten</b> dinler, taklit eder, taklidinin tersini dinleyip ne anladığını yazar ve o kelimeyi kaydedersin. Oyuncu sayısı kadar sürer; sonunda tüm zincirler açılır. En az <b>3</b> oyuncu gerekir ('+P.players.length+' kişi var).</p></div>'}
+  if(!ch)return head+_cc(P);
+  var cat=c.cat||"Karışık";
+  return head+'<div class="card"><h2>Zincir ayarları</h2><label for="clsel">Zincir uzunluğu</label>'+(isHost?'<select id="clsel"><option value="4"'+(cl===4?' selected':'')+'>4 halka (Kayıt → Taklit → Çizim → Tahmin)</option><option value="8"'+(cl===8?' selected':'')+'>8 halka (iki tur)</option></select>':'<p style="margin:0 0 8px"><b>'+cl+' halka</b></p>')+
+    '<label>Kelime havuzu</label>'+(isHost?'<div class="chips">'+CATS.map(function(k){return '<button class="ch'+(k===cat?' on':'')+'" data-a="cat" data-c="'+esc(k)+'">'+esc(k)+'</button>'}).join("")+'</div>':'<p style="margin:0 0 8px"><b>'+esc(cat)+'</b></p>')+
+    '<p class="sub" style="margin:10px 0 0">Herkes aynı anda kendi zincirini başlatır; her turda zincirler bir kişi kaydırılır. Zincir sonundaki tahmin kelimeyle eşleşirse zincirdeki herkes +1 puan alır. En az <b>'+cl+'</b> oyuncu gerekir ('+P.players.length+' kişi var).</p></div>';
+};
+var _st=A.start;A.start=function(){if(S.cfg.mode==="chain")cstart();else if(S.cfg.mode==="tele")tstart();else _st()};
+var _bk=A.back;A.back=function(){S.note="";S.rvAuto=false;clearTimeout(S.tm);clearTimeout(S.rvt);_bk()};
+Object.assign(A,{
+  mode:function(b){if(isHost&&S.phase==="lobby"){S.cfg.mode=b.dataset.m;bc({t:"lobby"})}},
+  ctr:function(){if(CS.imiBuf)play(rev(CS.imiBuf))},
+  cp1:function(){if(V.st==="tele"){if(V.lc===undefined)V.lc=3;if(V.lc<=0){msg("Dinleme hakkın bitti.");return}V.lc--;var e=$("lc");if(e)e.textContent=V.lc}if(V.ib)play(V.rv===false?V.ib:rev(V.ib))},
+  ccol:function(b){CS.col=+b.dataset.c;if(CS.tool==="eraser")CS.tool="pen";ctb()},
+  ctool:function(b){CS.tool=b.dataset.t;ctb()},
+  cundo:function(){CS.strokes.pop();drawS($("cv"),CS.strokes)},
+  cclr:function(){CS.strokes=[];drawS($("cv"),CS.strokes)},
+  cdraw:csend,
+  cguess:function(){if(!norm($("g").value)){msg("Tahmin yaz.");return}csend()},
+  cpl:function(b){var it=V.ch[V.cv][+b.dataset.i];if(it&&it.buf)load(it.buf).then(function(x){play(b.dataset.r==="1"?rev(x):x)})},
+  cnav:function(b){stopAll();V.cv=(V.cv+ +b.dataset.d+V.ch.length)%V.ch.length;crev(V.cv)}
+});
+document.addEventListener("change",function(e){
+  if(!isHost||S.phase!=="lobby")return;
+  if(e.target.id==="modesel"){S.cfg.mode=e.target.value;bc({t:"lobby"})}
+  else if(e.target.id==="clsel"){S.cfg.cl=+e.target.value||4;bc({t:"lobby"})}
+});
+
+/* ---------- SHOWROOM ---------- */
+(function(){var st=document.createElement("style");st.textContent=`
+.sr{max-width:640px;margin:0 auto;text-align:center}
+.sr-dots{display:flex;gap:6px;justify-content:center;margin:0 0 12px;flex-wrap:wrap}
+.sr-dots i{width:12px;height:12px;border-radius:50%;border:2px solid #17141f;background:#fff;display:block;transition:.3s}
+.sr-dots i.on{background:#ffd23f}.sr-dots i.cur{background:#ff5c93;transform:scale(1.35)}
+.sr-card{background:#fff;color:#17141f;border:3px solid #17141f;border-radius:20px;padding:20px 16px;box-shadow:6px 6px 0 #17141f;animation:srIn .6s cubic-bezier(.2,1.4,.4,1)}
+@keyframes srIn{from{opacity:0;transform:translateY(46px) scale(.8) rotate(-3deg)}to{opacity:1;transform:none}}
+.sr-av{width:64px;height:64px;border-radius:50%;border:3px solid #17141f;display:flex;align-items:center;justify-content:center;font-size:30px;font-weight:900;margin:0 auto 6px;color:#17141f;animation:srPop .5s .1s both}
+.sr-av.sm{width:34px;height:34px;font-size:16px;margin:0}
+@keyframes srPop{from{transform:scale(0) rotate(-40deg)}to{transform:none}}
+.sr-who{font-weight:800;font-size:18px;margin:0 0 4px}
+.sr-tag{display:inline-block;background:#ffd23f;border:2px solid #17141f;border-radius:999px;padding:3px 12px;font-weight:800;font-size:12px;letter-spacing:.06em;margin-bottom:10px}
+.sr-big{font-size:clamp(30px,9vw,58px);font-weight:900;line-height:1.1;margin:10px 0;word-break:break-word;animation:srWord .7s .15s both}
+@keyframes srWord{from{opacity:0;letter-spacing:.4em;filter:blur(8px)}to{opacity:1;filter:none}}
+.sr-lbl{font-weight:700;opacity:.75;margin:6px 0}
+.sr-eq{display:flex;gap:4px;justify-content:center;align-items:flex-end;height:46px;margin:10px 0}
+.sr-eq i{width:8px;background:#4d7cff;border-radius:4px;animation:srEq .7s infinite ease-in-out}
+.sr-eq i:nth-child(2n){background:#ff5c93;animation-delay:.15s}.sr-eq i:nth-child(3n){animation-delay:.3s;background:#2ed39b}
+@keyframes srEq{0%,100%{height:8px}50%{height:44px}}
+.sr-card.win{background:#2ed39b}.sr-card.lose{background:#ff8fa9;animation:srIn .6s,srShake .5s .6s}
+@keyframes srShake{0%,100%{transform:none}25%{transform:translateX(-10px)}75%{transform:translateX(10px)}}
+.sr-vs{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;margin:12px 0}
+.sr-vs>div{background:#fff;border:3px solid #17141f;border-radius:14px;padding:8px 14px;min-width:120px}
+.sr-vs small{display:block;font-size:11px;font-weight:800;opacity:.6}
+.sr-vs b{font-size:22px;word-break:break-word}
+.sr-row{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-top:8px}
+.sr-cf{position:fixed;top:-30px;font-size:26px;pointer-events:none;z-index:99;animation:srFall linear forwards}
+@keyframes srFall{to{transform:translateY(112vh) rotate(720deg)}}
+.sr-pod{display:flex;gap:8px;align-items:flex-end;justify-content:center;margin:14px 0;min-height:210px}
+.sr-pod>div{flex:1;max-width:120px;border:3px solid #17141f;border-radius:14px 14px 0 0;padding:8px 4px;font-weight:800;color:#17141f;animation:srUp .8s both;display:flex;flex-direction:column;align-items:center;word-break:break-word}
+@keyframes srUp{from{transform:scaleY(0);transform-origin:bottom}to{transform:none;transform-origin:bottom}}
+.sr-ctl{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+`;document.head.appendChild(st)})();
+var RA=0,SRC=["#ff5c93","#4d7cff","#2ed39b","#ffd23f","#b388ff","#ff9f43"];
+function srCol(P,id){var ix=P.players.findIndex(function(p){return p.id===id});return SRC[(ix<0?0:ix)%SRC.length]}
+function srAv(P,id,sm){var n=nameOf(P,id)||"?";return '<div class="sr-av'+(sm?' sm':'')+'" style="background:'+srCol(P,id)+'" title="'+esc(n)+'">'+esc(n.charAt(0).toUpperCase())+'</div>'}
+function srCf(n){for(var i=0;i<(n||40);i++){var e=document.createElement("span");e.className="sr-cf";e.textContent=["🎉","✨","🎊","⭐","💥"][i%5];e.style.left=Math.random()*100+"vw";e.style.animationDuration=(2+Math.random()*2.5)+"s";e.style.animationDelay=Math.random()*.6+"s";document.body.appendChild(e);(function(x){setTimeout(function(){x.remove()},5800)})(e)}}
+function drawAnim(cv,ss,ms,tok){
+  if(!cv)return;var g=cv.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,480,320);g.lineCap=g.lineJoin="round";
+  var ops=[];(ss||[]).forEach(function(s){if(s.f){ops.push({f:s});return}var p=s.p;if(p.length<4){ops.push({s:s,a:p[0],b:p[1],c:p[0],d:p[1]});return}for(var i=2;i<p.length;i+=2)ops.push({s:s,a:p[i-2],b:p[i-1],c:p[i],d:p[i+1]})});
+  if(!ops.length)return;var t0=Date.now(),n=0;
+  function fr(){if(RA!==tok)return;var tg=Math.min(ops.length,Math.ceil(ops.length*(Date.now()-t0)/ms));
+    for(;n<tg;n++){var o=ops[n];if(o.f)fillAt(g,o.f.p[0],o.f.p[1],COL[o.f.c]||COL[0]);else{g.strokeStyle=o.s.c<0?"#fff":(COL[o.s.c]||COL[0]);g.lineWidth=o.s.w||4;g.beginPath();g.moveTo(o.a,o.b);g.lineTo(o.c+.1,o.d);g.stroke()}}
+    if(n<ops.length)requestAnimationFrame(fr)}
+  fr();
+}
+function rv(m){
+  stopAll();clearInterval(ctm);V=m;msg();var P=m.p,tok=++RA,h="",N=m.N,L=m.L,i=m.i,it=m.item,plays=false,pk="buf";
+  if(m.fin){
+    var srt=P.players.slice().sort(function(a,b){return b.score-a.score}),hs=[150,200,110],bg=["#c0c0c0","#ffd23f","#cd7f32"],ord=[1,0,2],pod="";
+    ord.forEach(function(r){var q=srt[r];if(!q)return;pod+='<div style="height:'+hs[r]+'px;background:'+bg[r]+';animation-delay:'+(r===0?1.2:r===1?.5:.1)+'s"><span style="font-size:26px">'+(r===0?"👑":r===1?"🥈":"🥉")+'</span><span>'+esc(q.name)+'</span><span style="font-size:22px">'+q.score+'</span></div>'});
+    var rest=srt.slice(3).map(function(q){return esc(q.name)+' · '+q.score}).join(" &nbsp;|&nbsp; ");
+    h='<div class="sr-card"><span class="sr-tag">FİNAL</span><div class="sr-big" style="font-size:clamp(26px,7vw,44px)">Şov bitti!</div><div class="sr-pod">'+pod+'</div>'+(rest?'<p class="sub">'+rest+'</p>':'')+'</div>';
+    setTimeout(function(){if(RA===tok)srCf(70)},1300);
+  }else{
+    var dots='<div class="sr-dots">';for(var j=0;j<L;j++)dots+='<i class="'+(j<i||i===L?'on':j===i?'cur':'')+'"></i>';dots+='</div>';
+    var tag='<span class="sr-tag">'+(N>1?'ZİNCİR '+(m.k+1)+'/'+N:'KULAKTAN KULAĞA')+(i>=0&&i<L?' · '+(i+1)+'. HALKA':'')+'</span>';
+    if(i<0){
+      h='<div class="sr-card">'+tag+srAv(P,m.owner)+'<p class="sr-who">'+esc(nameOf(P,m.owner))+'</p><div class="sr-big" style="font-size:clamp(24px,7vw,40px)">zinciri yola çıkıyor…</div><div class="sr-eq"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><p class="sr-lbl">Kelime sağ salim ulaşacak mı?</p></div>';
+    }else if(i<L){
+      var w=esc(nameOf(P,it.by)),eq='<div class="sr-eq"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>',btn=it.buf?'<div class="sr-row"><button class="b" data-a="srp" data-r="0">▶ Düz</button><button class="b" data-a="srp" data-r="1">◀ Ters</button></div>':'';
+      var b='';
+      if(it.k==="rec"){b='<p class="sr-lbl">'+(i===0?'Gizli kelime':'Sesli söylenen kelime')+'</p><div class="sr-big">'+esc(it.text||"(boş)")+'</div>'+(it.buf?eq+btn:'');plays=!!it.buf}
+      else if(it.k==="mimic"&&it.text!==undefined){var kb=function(k){return '<div class="sr-row"><button class="b" data-a="srp" data-k="'+k+'" data-r="0">▶ Düz</button><button class="b" data-a="srp" data-k="'+k+'" data-r="1">◀ Ters</button></div>'};b='<p class="sr-lbl">Ters sesi duydu ve şöyle taklit etti:</p>'+(it.imi?eq+kb("imi"):'<div class="sr-big" style="font-size:clamp(24px,7vw,40px)">(boş)</div>')+'<p class="sr-lbl">Anladığı kelime:</p><div class="sr-big" style="font-size:clamp(26px,8vw,50px)">'+esc(it.text||"(boş)")+'</div>'+(it.buf?'<p class="sr-lbl">Sonra bu kelimeyi söyledi:</p>'+kb("buf"):'');plays=!!it.imi;pk="imi"}
+      else if(it.k==="mimic"){b='<p class="sr-lbl">Ters sesi duydu ve şöyle taklit etti:</p>'+(it.buf?eq+btn:'<div class="sr-big">(boş)</div>');plays=!!it.buf}
+      else if(it.k==="draw"){b='<p class="sr-lbl">Duyduğunu çizdi:</p><canvas id="srcv" width="480" height="320" style="width:100%;max-width:480px;border:3px solid #17141f;border-radius:14px;background:#fff"></canvas>'}
+      else b='<p class="sr-lbl">Çizime bakıp tahmin etti:</p><div class="sr-big">'+esc(it.text||"…")+'</div>';
+      h='<div class="sr-card">'+tag+srAv(P,it.by)+'<p class="sr-who">'+w+'</p>'+b+'</div>';
+    }else{
+      h='<div class="sr-card '+(m.ok?'win':'lose')+'"><span class="sr-tag">'+(N>1?'ZİNCİR '+(m.k+1)+'/'+N:'ZİNCİR')+' SONUCU</span><div class="sr-big" style="font-size:clamp(26px,7vw,46px)">'+(m.ok?'ZİNCİR TUTTU! 🎉':'ZİNCİR KOPTU 💥')+'</div><div class="sr-vs"><div><small>BAŞLANGIÇ</small><b>'+esc(m.w0||"(boş)")+'</b></div><span style="font-size:26px">→</span><div><small>SON TAHMİN</small><b>'+esc(m.wl||"(boş)")+'</b></div></div>'+(m.ok?'<p class="sr-lbl">Zincirdeki herkese +1 puan</p><div class="sr-row">'+m.au.map(function(id){return srAv(P,id,1)}).join("")+'</div>':'')+'</div>';
+      if(m.ok)setTimeout(function(){if(RA===tok)srCf(45)},500);
+    }
+    h=dots+h;
+  }
+  var ctl;
+  if(!isHost)ctl='<p class="sub">Kurucu sıradakini açıyor…</p>';
+  else if(m.fin)ctl='<button data-a="back">Odaya Dön</button>';
+  else ctl='<button data-a="rvn">Sonraki Adım ▶</button><button class="g" data-a="rvs">Sonuca git ⏭</button><button class="g" data-a="rvc">Sonraki Zincir ⏩</button><button class="g" data-a="rva">'+(m.auto?'⏸ Otomatiği durdur':'⏵ Otomatik oynat')+'</button>';
+  ui(shell(P,'<div class="sr">'+h+'<div class="sr-row" style="margin-top:12px">'+["😂","🤯","💀","👏"].map(function(x){return '<button class="ch" data-a="rct" data-e="'+x+'" style="font-size:22px">'+x+'</button>'}).join("")+'</div><div class="sr-ctl">'+ctl+'</div></div>'));
+  if(it&&it.k==="draw")drawAnim($("srcv"),it.strokes,Math.min(5000,1500+((it.strokes||[]).length*180)),tok);
+  if(plays)setTimeout(function(){if(RA===tok)srPlay(0,pk)},700);
+}
+function srPlay(r,k){var it=V&&V.item,bf=it&&it[k||"buf"];if(bf)load(bf).then(function(x){play(r?rev(x):x)})}
+Object.assign(A,{
+  srp:function(b){stopAll();srPlay(b.dataset.r==="1",b.dataset.k)},
+  rvn:function(){if(isHost&&S.phase==="creveal")rvNext()},
+  rvs:function(){if(isHost&&S.phase==="creveal"&&S.rv.k<S.ch.length){S.rv.i=Math.max(S.rv.i,S.order.length-1);rvNext()}},
+  rva:function(b){if(!isHost||S.phase!=="creveal")return;S.rvAuto=!S.rvAuto;clearTimeout(S.rvt);if(S.rvAuto){b.textContent="⏸ Otomatiği durdur";rvNext()}else b.textContent="⏵ Otomatik oynat"}
+});
+
+function rvAward(k){if(!S.ok[k]||S.rvSc[k])return;S.rvSc[k]=1;var seen={};S.ch[k].forEach(function(x){if(x.empty||seen[x.by])return;seen[x.by]=1;var q=S.players.find(function(z){return z.id===x.by});if(q)q.score++})}
+(function(){var st=document.createElement("style");st.textContent=".sr-fl{position:fixed;bottom:-10px;font-size:34px;pointer-events:none;z-index:99;animation:srRise 2.4s ease-out forwards}@keyframes srRise{to{transform:translateY(-70vh) rotate(var(--r,0deg));opacity:0}}";document.head.appendChild(st)})();
+var RT=0;
+function srFloat(e){var x=document.createElement("span");x.className="sr-fl";x.textContent=e;x.style.left=(10+Math.random()*80)+"vw";x.style.setProperty("--r",(Math.random()*60-30)+"deg");document.body.appendChild(x);setTimeout(function(){x.remove()},2600)}
+Object.assign(A,{
+  tmode:function(b){if(isHost&&S.phase==="lobby"){S.cfg.tm=b.dataset.m==="B"?"B":"A";bc({t:"lobby"})}},
+  rct:function(b){var n=Date.now();if(n-RT<350)return;RT=n;tohost({t:"react",e:b.dataset.e})},
+  rvc:function(){if(isHost&&S.phase==="creveal"&&S.rv.k<S.ch.length){clearTimeout(S.rvt);rvAward(S.rv.k);S.rv.k++;S.rv.i=-1;rvSend()}}
+});
 document.addEventListener("click",function(e){
   var b=e.target.closest("[data-a]");if(!b||b.disabled)return;
   var f=A[b.dataset.a];if(f)f(b);
